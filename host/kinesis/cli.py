@@ -353,11 +353,11 @@ def main(argv=None):
     f.add_argument("--motion", choices=["tumble", "face", "still"], default="tumble")
     f.set_defaults(fn=cmd_fakesuit)
 
-    mk = sub.add_parser("marker", help="write a printable ArUco marker (DICT_4X4_50, id 0) for validation")
+    mk = sub.add_parser("marker", help="[experimental] write a printable ArUco marker (DICT_4X4_50, id 0) for validation")
     mk.add_argument("--out", default="kinesis_marker.png")
     mk.set_defaults(fn=cmd_marker)
 
-    v = sub.add_parser("validate", help="compare a recorded IMU take against ArUco marker video")
+    v = sub.add_parser("validate", help="[experimental] compare a recorded IMU take against ArUco marker video")
     v.add_argument("--video", required=True)
     v.add_argument("--take", required=True, help="raw sensor take from `kinesis listen --record-sensors`")
     v.add_argument("--node", default="0", help="node id or name in the take")

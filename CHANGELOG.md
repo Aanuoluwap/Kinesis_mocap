@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `kinesis marker` and `kinesis validate` are marked experimental in the CLI help, README and
+  `docs/validation.md`: tested on synthetic video only until the first hardware build.
+
 ## v0.4.0 (2026-12-02)
 
 Driven by the research review in `docs/research.md`.

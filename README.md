@@ -102,7 +102,7 @@ kinesis listen --record take.csv --bvh take.bvh --record-sensors sensors.csv
 ## Build the suit
 
 Parts, wiring, strap orientation, calibration and flashing: **[`docs/hardware.md`](docs/hardware.md)**.
-Measuring real accuracy with a phone and a printed marker: **[`docs/validation.md`](docs/validation.md)**.
+Measuring real accuracy with a phone and a printed marker: **[`docs/validation.md`](docs/validation.md)** (experimental: tested on synthetic video only, not yet on a real suit).
 
 ```bash
 cd firmware
@@ -132,7 +132,7 @@ data/                MATLAB-generated takes
 
 - [x] Digital twin, fusion benchmark, calibration model
 - [x] Firmware, protocol, Blender add-on v3, BVH export (v0.3)
-- [x] VQF fusion, ICM-45686 / ICM-42688-P drivers, 9-DoF, calibration tools, VMC, validation rig (v0.4)
+- [x] VQF fusion, ICM-45686 / ICM-42688-P drivers, 9-DoF, calibration tools, VMC, validation rig (v0.4; the rig is experimental until the first hardware build)
 - [ ] First hardware build: 6 nodes, measured latency, packet loss and drift against the marker rig
 - [ ] Sparse full-body mode (head, pelvis, wrists, lower legs) with a learned pose model
 - [ ] Lower body (10 nodes) and foot-contact hip translation

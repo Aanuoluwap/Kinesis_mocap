@@ -1,5 +1,9 @@
 # Validation: measuring real accuracy with a phone
 
+> **Experimental.** `kinesis marker` and `kinesis validate` are tested against synthetic video and simulated
+> sensors only. They have not yet been run on a real suit, so expect to tune the time-sync window and marker
+> size on the first hardware build. Report problems as GitHub issues.
+
 The benchmark numbers in this repo come from the digital twin. This is how to measure the same
 quantities on real hardware for about the cost of a printout.
 

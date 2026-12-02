@@ -1,4 +1,4 @@
-"""`kinesis calibrate accel|mag`: guided calibration against a live suit (or FakeSuit)."""
+"""`kinesis calibrate setup|accel|mag`: guided calibration against a live suit (or FakeSuit)."""
 from __future__ import annotations
 
 from typing import Callable
@@ -10,6 +10,38 @@ from .calib import AccelCal, MagCal, face_instructions, fit_accel, fit_mag
 from .device import DeviceLink
 
 Prompt = Callable[[int, str], None]
+
+ACCEL_TRADEOFF = """\
+Accelerometer calibration is optional (about 2 minutes per sensor: six still poses).
+
+  If you run it:
+    + each sensor's bias and scale error is measured and removed, so "down" is exact;
+    + roll and pitch (tilt) of every segment are steadier and more accurate;
+    + worth it for clinic angle measurements, slow precise moves and long takes.
+
+  If you skip it:
+    - the factory values are used; every 0.01 g of uncorrected bias tilts "down" by about 0.6 deg;
+    - modern chips (ICM-45686, ICM-42688-P) are usually close enough for animation and live avatars;
+    - older MPU-6050 boards gain the most from it.
+
+  You can run it later at any time with `kinesis calibrate accel`; it is saved on the suit.
+"""
+
+
+def choose_accel(ask: Callable[[str], str] | None, assume: bool | None = None,
+                 log=print) -> bool:
+    """Explain the accelerometer trade-off, then return whether to run it.
+
+    `assume` (from --with-accel / --skip-accel) wins; with no way to ask, it is skipped."""
+    log(ACCEL_TRADEOFF)
+    if assume is not None:
+        log("  Running accelerometer calibration." if assume else "  Skipping accelerometer calibration.")
+        return assume
+    if ask is None:
+        log("  No terminal to ask: skipping accelerometer calibration.")
+        return False
+    answer = ask("  Run accelerometer calibration now? [y/N] ").strip().lower()
+    return answer in ("y", "yes")
 
 
 def _ok(lines: list[str]) -> None:

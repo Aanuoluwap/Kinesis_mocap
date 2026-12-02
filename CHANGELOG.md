@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `kinesis calibrate setup`: magnetometer first, then explains the accelerometer trade-offs and
+  lets the user run or skip that step (`--with-accel` / `--skip-accel`).
 - `kinesis marker` and `kinesis validate` are marked experimental in the CLI help, README and
   `docs/validation.md`: tested on synthetic video only until the first hardware build.
 

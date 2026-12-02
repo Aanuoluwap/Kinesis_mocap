@@ -66,3 +66,15 @@ def test_accel_calibration_end_to_end(suit_and_link):
         assert np.allclose(c.scale, suit.acc_scale[i], atol=0.01)   # raw = true / scale + bias
         assert c.rms_error < 0.1
     assert all(suit.cal[i].acc_valid for i in cals)
+
+
+def test_choose_accel_explains_and_respects_choice():
+    from kinesis.calibrate import ACCEL_TRADEOFF, choose_accel
+
+    out = []
+    assert choose_accel(lambda q: "y", log=out.append) is True
+    assert out[0] == ACCEL_TRADEOFF and "skip" in ACCEL_TRADEOFF.lower()
+    assert choose_accel(lambda q: "", log=lambda *a: None) is False
+    assert choose_accel(None, log=lambda *a: None) is False
+    assert choose_accel(lambda q: "n", assume=True, log=lambda *a: None) is True
+    assert choose_accel(lambda q: "y", assume=False, log=lambda *a: None) is False

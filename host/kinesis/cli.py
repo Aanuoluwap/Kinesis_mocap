@@ -4,7 +4,7 @@
     kinesis listen  [--record take.csv] [--bvh take.bvh] [--seconds N]
     kinesis sim     --take out.csv [--bvh out.bvh]
     kinesis bench   [--out docs/img]
-    kinesis calibrate accel|mag [--device IP]
+    kinesis calibrate setup|accel|mag [--device IP] [--with-accel | --skip-accel]
     kinesis cmd "MODE RAW9" [--device IP]
     kinesis fakesuit            software suit for trying everything without hardware
     kinesis validate --video clip.mp4 --take sensors.csv
@@ -223,23 +223,40 @@ def cmd_bench(a):
 
 # ------------------------------------------------------------------------ device tools
 def cmd_calibrate(a):
-    from .calibrate import calibrate_accel, calibrate_mag
+    import sys
+
+    from .calibrate import ACCEL_TRADEOFF, calibrate_accel, calibrate_mag, choose_accel
     from .device import DeviceLink
 
     link = DeviceLink(a.device, cmd_port=a.cmd_port, data_port=a.port)
     print(f"Suit at {link.device}")
     nodes = None if a.nodes == "all" else [int(x) for x in a.nodes.split(",")]
+    def run_accel():
+        def prompt(k, text):
+            input(f"  Pose {k + 1}/6: hold the sensor(s) {text}, still, then press Enter...")
+        calibrate_accel(link, prompt, nodes, seconds=a.seconds or 2.0)
+
+    def run_mag():
+        def start():
+            input("  Take the sensors away from metal and laptops. Press Enter, then slowly "
+                  "turn them through every direction (figure-eights) until told to stop...")
+        calibrate_mag(link, start, seconds=a.seconds or 40.0, nodes=nodes)
+        print("  Stop. Saved.")
+
     try:
         if a.what == "accel":
-            def prompt(k, text):
-                input(f"  Pose {k + 1}/6: hold the sensor(s) {text}, still, then press Enter...")
-            calibrate_accel(link, prompt, nodes, seconds=a.seconds or 2.0)
-        else:
-            def start():
-                input("  Take the sensors away from metal and laptops. Press Enter, then slowly "
-                      "turn them through every direction (figure-eights) until told to stop...")
-            calibrate_mag(link, start, seconds=a.seconds or 40.0, nodes=nodes)
-            print("  Stop. Saved.")
+            print(ACCEL_TRADEOFF)
+            run_accel()
+        elif a.what == "mag":
+            run_mag()
+        else:  # setup: magnetometer (needed for 9-DoF), then the optional accelerometer step
+            print("Step 1/2: magnetometer (needed for 9-DoF heading).")
+            run_mag()
+            print("\nStep 2/2: accelerometer (optional).")
+            ask = input if sys.stdin.isatty() else None
+            if choose_accel(ask, assume=a.accel):
+                run_accel()
+            print("Calibration done.")
     finally:
         link.close()
 
@@ -333,8 +350,13 @@ def main(argv=None):
         x.add_argument("--port", type=int, default=5005)
         x.add_argument("--cmd-port", type=int, default=5006)
 
-    c = sub.add_parser("calibrate", help="guided accelerometer or magnetometer calibration")
-    c.add_argument("what", choices=["accel", "mag"])
+    c = sub.add_parser("calibrate", help="guided calibration: setup (mag, then optional accel), accel or mag")
+    c.add_argument("what", choices=["setup", "accel", "mag"])
+    ca = c.add_mutually_exclusive_group()
+    ca.add_argument("--with-accel", dest="accel", action="store_const", const=True, default=None,
+                    help="setup: run the accelerometer step without asking")
+    ca.add_argument("--skip-accel", dest="accel", action="store_const", const=False,
+                    help="setup: skip the accelerometer step without asking")
     c.add_argument("--nodes", default="all", help="'all' or e.g. 0,3,4")
     c.add_argument("--seconds", type=float, default=0)
     device_args(c)

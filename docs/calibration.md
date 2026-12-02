@@ -67,8 +67,22 @@ Three corrections are applied on the suit before fusion, all stored in flash:
 | What | Model | Tool | Why it matters |
 |---|---|---|---|
 | Gyro bias | `w − b_g` | automatic: 2 s at boot, then VQF tracks it online (rest + motion) | bias is the main source of heading drift |
-| Accelerometer | `a = s ∘ (a_raw − b_a)` | `kinesis calibrate accel` | a tilted "down" corrupts roll/pitch of every segment |
-| Magnetometer | `m = A (m_raw − b_m)` | `kinesis calibrate mag` | hard/soft iron and board misalignment bend the heading reference |
+| Accelerometer (optional) | `a = s ∘ (a_raw − b_a)` | `kinesis calibrate accel` | a tilted "down" corrupts roll/pitch of every segment |
+| Magnetometer (needed for 9-DoF) | `m = A (m_raw − b_m)` | `kinesis calibrate mag` | hard/soft iron and board misalignment bend the heading reference |
+
+`kinesis calibrate setup` runs the magnetometer step, then explains the accelerometer trade-off
+and asks whether to run it (`--with-accel` or `--skip-accel` answers without asking; with no
+terminal it is skipped).
+
+**Should you run the accelerometer step?** It takes about 2 minutes per sensor.
+
+| | Run it | Skip it |
+|---|---|---|
+| Tilt (roll, pitch) | bias and scale removed: "down" is exact | factory values: each 0.01 g of bias tilts "down" ≈ 0.6° |
+| Best for | clinic angle measurements, slow precise moves, long takes, MPU-6050 boards | animation and live avatars on ICM-45686 / ICM-42688-P |
+| Heading | unchanged (set by the magnetometer and gyro) | unchanged |
+
+Skipping is safe and reversible: run `kinesis calibrate accel` later and it is saved on the suit.
 
 **Accelerometer.** Six still poses (each face up). Gauss–Newton fits per-axis bias and scale so
 that `|s ∘ (a_i − b)| = g` for every pose, starting from the min/max of each axis. The faces do not

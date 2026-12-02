@@ -71,7 +71,7 @@ now tracks within 0.6° mean, 1.8° max (verified headless with `bpy`).
 ```bash
 cd host
 pip install -e ".[dev]"
-pytest                                  # 40 tests: maths, protocol, calibration, VMC, validation, C++ parity
+pytest                                  # 41 tests: maths, protocol, calibration, VMC, validation, C++ parity
 kinesis bench --out ../docs/img         # regenerate the plots above
 ```
 
@@ -108,7 +108,7 @@ Measuring real accuracy with a phone and a printed marker: **[`docs/validation.m
 cd firmware
 cp include/secrets.example.h include/secrets.h     # WiFi, or leave blank for hotspot mode
 pio run -t upload && pio device monitor
-kinesis calibrate accel && kinesis calibrate mag    # once per node, saved on the suit
+kinesis calibrate setup    # magnetometer, then asks about the optional accelerometer step; saved on the suit
 ```
 
 ## Repository layout

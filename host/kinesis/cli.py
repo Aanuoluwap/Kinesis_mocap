@@ -4,6 +4,10 @@
     kinesis listen  [--record take.csv] [--bvh take.bvh] [--seconds N]
     kinesis sim     --take out.csv [--bvh out.bvh]
     kinesis bench   [--out docs/img]
+    kinesis calibrate accel|mag [--device IP]
+    kinesis cmd "MODE RAW9" [--device IP]
+    kinesis fakesuit            software suit for trying everything without hardware
+    kinesis validate --video clip.mp4 --take sensors.csv
 """
 from __future__ import annotations
 
@@ -17,12 +21,13 @@ import numpy as np
 from . import protocol as P
 from . import quat as Q
 from .calibration import calibrate_node
-from .fusion import Madgwick, initial_from_accel
+from .fusion import VQF, Madgwick, initial_from_accel
 from .skeleton import BY_ID, BY_KEY, LEGACY_KEYS, active_nodes
 
 
 # ----------------------------------------------------------------------------- hub
-def _sim_frames(mode: str, nodes: int, seed: int, duration: float):
+def _sim_frames(mode: str, nodes: int, seed: int, duration: float, use_mag: bool = False,
+                filt: str = "vqf"):
     """Yield (t, packet bytes) exactly as the ESP32 firmware would send them."""
     from . import sim as S
     from .pipeline import estimate_gyro_bias
@@ -31,16 +36,21 @@ def _sim_frames(mode: str, nodes: int, seed: int, duration: float):
     filters, bias = {}, {}
     for n in s.nodes:
         bias[n.key] = estimate_gyro_bias(s.gyr[n.key], 1 / s.dt)   # firmware boot calibration
-        filters[n.key] = Madgwick(beta=0.05, q=initial_from_accel(s.acc[n.key][0]))
+        filters[n.key] = (VQF(s.dt, use_mag=use_mag) if filt == "vqf"
+                          else Madgwick(beta=0.05, q=initial_from_accel(s.acc[n.key][0])))
     for i, t in enumerate(s.t):
         flags = P.FLAG_CALIBRATE if i == s.cal_index else 0
         if mode == "raw":
             raw = {n.id: (s.acc[n.key][i], s.gyr[n.key][i] - bias[n.key]) for n in s.nodes}
             yield t, P.encode_raw(i, int(t * 1e6), raw, flags)
+        elif mode == "raw9":
+            raw = {n.id: (s.acc[n.key][i], s.gyr[n.key][i] - bias[n.key], s.mag[n.key][i]) for n in s.nodes}
+            yield t, P.encode_raw9(i, int(t * 1e6), raw, flags)
         else:
-            qs = {n.id: filters[n.key].update(s.gyr[n.key][i] - bias[n.key], s.acc[n.key][i], None, s.dt)
+            qs = {n.id: filters[n.key].update(s.gyr[n.key][i] - bias[n.key], s.acc[n.key][i],
+                                              s.mag[n.key][i] if use_mag else None, s.dt)
                   for n in s.nodes}
-            yield t, P.encode_quat(i, int(t * 1e6), qs, flags)
+            yield t, P.encode_quat(i, int(t * 1e6), qs, flags | (P.FLAG_MAG if use_mag else 0))
 
 
 def _take_frames(path: str):
@@ -62,7 +72,7 @@ def cmd_hub(a):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     print(f"Kinesis virtual hub -> {a.host}:{a.port}  source={a.source} mode={a.mode}")
     while True:
-        frames = (_sim_frames(a.mode, a.nodes, a.seed, a.duration) if a.source == "sim"
+        frames = (_sim_frames(a.mode, a.nodes, a.seed, a.duration, a.mag, a.filter) if a.source == "sim"
                   else _take_frames(a.source))
         t0 = time.perf_counter()
         sent = 0
@@ -84,9 +94,10 @@ def cmd_hub(a):
 class LiveSolver:
     """Turns packets into calibrated segment orientations (same maths as the Blender bridge)."""
 
-    def __init__(self, rate: float = 100.0):
+    def __init__(self, rate: float = 100.0, filt: str = "vqf"):
         self.dt = 1.0 / rate
-        self.filters: dict[int, Madgwick] = {}
+        self.filt = filt
+        self.filters: dict[int, object] = {}
         self.cal: dict[int, object] = {}
         self.last_q: dict[int, np.ndarray] = {}
 
@@ -98,10 +109,12 @@ class LiveSolver:
             return f.quats
         out = {}
         for nid, (acc, gyr) in f.raw.items():
+            mag = f.mag.get(nid)
             flt = self.filters.get(nid)
             if flt is None:
-                flt = self.filters[nid] = Madgwick(beta=0.05, q=initial_from_accel(acc))
-            out[nid] = flt.update(gyr, acc, None, self.dt)
+                flt = self.filters[nid] = (VQF(self.dt, use_mag=mag is not None) if self.filt == "vqf"
+                                           else Madgwick(beta=0.05, q=initial_from_accel(acc)))
+            out[nid] = flt.update(gyr, acc, mag, self.dt)
         return out
 
     def step(self, f: P.Frame) -> dict[str, np.ndarray]:
@@ -126,6 +139,12 @@ def cmd_listen(a):
     sock.settimeout(1.0)
     solver = LiveSolver()
     times, frames = [], []
+    sensor_t, sensor_q = [], []
+    vmc_tx = None
+    if a.vmc:
+        from .vmc import VMCSender, parse_target
+        vmc_tx = VMCSender(*parse_target(a.vmc))
+        print(f"  VMC -> {vmc_tx.addr[0]}:{vmc_tx.addr[1]}")
     print(f"Listening on {a.bind}:{a.port}  (Ctrl+C to stop)")
     t_start = time.perf_counter()
     last_seq, lost, n = None, 0, 0
@@ -143,15 +162,29 @@ def cmd_listen(a):
             last_seq = f.seq
             seg = solver.step(f)
             n += 1
+            t_now = f.t_us / 1e6 if f.t_us else time.perf_counter() - t_start
+            if a.record_sensors:
+                sensor_t.append(t_now)
+                sensor_q.append({BY_ID[i].key: q.copy() for i, q in solver.last_q.items()})
             if solver.cal:
-                times.append(f.t_us / 1e6 if f.t_us else time.perf_counter() - t_start)
+                times.append(t_now)
                 frames.append(seg)
+                if vmc_tx:
+                    vmc_tx.send(seg, t_now)
             if n % 100 == 0:
                 sys.stdout.write(f"\r  {n} packets, lost {lost}, nodes {len(seg)}   ")
                 sys.stdout.flush()
     except KeyboardInterrupt:
         pass
     print(f"\n  received {n} packets, lost {lost}")
+    if vmc_tx:
+        vmc_tx.close()
+    if a.record_sensors and sensor_q:
+        keys = sorted(sensor_q[-1], key=lambda k: BY_KEY[k].id)
+        rows = [(t, q) for t, q in zip(sensor_t, sensor_q) if all(k in q for k in keys)]
+        write_take(a.record_sensors, np.array([r[0] for r in rows]) - rows[0][0],
+                   {k: np.array([r[1][k] for r in rows]) for k in keys})
+        print(f"  wrote {a.record_sensors} (raw sensor orientations, for `kinesis validate`)")
     if frames and (a.record or a.bvh):
         keys = [k for k in frames[0]]
         seg = {k: np.array([fr[k] for fr in frames]) for k in keys}
@@ -188,13 +221,79 @@ def cmd_bench(a):
     run(a.out, a.duration)
 
 
+# ------------------------------------------------------------------------ device tools
+def cmd_calibrate(a):
+    from .calibrate import calibrate_accel, calibrate_mag
+    from .device import DeviceLink
+
+    link = DeviceLink(a.device, cmd_port=a.cmd_port, data_port=a.port)
+    print(f"Suit at {link.device}")
+    nodes = None if a.nodes == "all" else [int(x) for x in a.nodes.split(",")]
+    try:
+        if a.what == "accel":
+            def prompt(k, text):
+                input(f"  Pose {k + 1}/6: hold the sensor(s) {text}, still, then press Enter...")
+            calibrate_accel(link, prompt, nodes, seconds=a.seconds or 2.0)
+        else:
+            def start():
+                input("  Take the sensors away from metal and laptops. Press Enter, then slowly "
+                      "turn them through every direction (figure-eights) until told to stop...")
+            calibrate_mag(link, start, seconds=a.seconds or 40.0, nodes=nodes)
+            print("  Stop. Saved.")
+    finally:
+        link.close()
+
+
+def cmd_cmd(a):
+    from .device import DeviceLink
+
+    link = DeviceLink(a.device, cmd_port=a.cmd_port, data_port=a.port)
+    try:
+        for line in link.command(" ".join(a.text)):
+            print(line)
+    finally:
+        link.close()
+
+
+def cmd_fakesuit(a):
+    from .device import FakeSuit
+
+    suit = FakeSuit(data_port=a.port, cmd_port=a.cmd_port, target=a.host, nodes=a.nodes)
+    suit.motion = a.motion
+    suit.start()
+    print(f"FakeSuit streaming to {a.host}:{a.port}, commands on 127.0.0.1:{a.cmd_port} "
+          f"(motion={a.motion}). Ctrl+C to stop.")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        suit.stop()
+
+
+def cmd_marker(a):
+    import cv2
+
+    img = cv2.aruco.generateImageMarker(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), 0, 800)
+    img = cv2.copyMakeBorder(img, 100, 100, 100, 100, cv2.BORDER_CONSTANT, value=255)
+    cv2.imwrite(a.out, img)
+    print(f"wrote {a.out}: print it, then measure the BLACK square's side and pass it as --marker-size (m)")
+
+
+def cmd_validate(a):
+    from .validate import run_validation
+
+    run_validation(a.video, a.take, a.node, a.marker_size, a.fov, a.out, a.calib)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="kinesis", description="Kinesis low-cost inertial motion capture")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     h = sub.add_parser("hub", help="virtual ESP32: stream simulated or recorded data over UDP")
     h.add_argument("--source", default="sim", help="'sim', a take CSV, or matlab Multi_Node_Data.csv")
-    h.add_argument("--mode", choices=["quat", "raw"], default="quat")
+    h.add_argument("--mode", choices=["quat", "raw", "raw9"], default="quat")
+    h.add_argument("--mag", action="store_true", help="9-DoF: fuse the simulated magnetometer")
+    h.add_argument("--filter", choices=["vqf", "madgwick"], default="vqf")
     h.add_argument("--host", default="127.0.0.1")
     h.add_argument("--port", type=int, default=5005)
     h.add_argument("--nodes", type=int, default=6)
@@ -210,6 +309,8 @@ def main(argv=None):
     l.add_argument("--port", type=int, default=5005)
     l.add_argument("--record", help="write calibrated take CSV")
     l.add_argument("--bvh", help="write BVH")
+    l.add_argument("--record-sensors", help="write raw sensor orientations (before calibration) CSV")
+    l.add_argument("--vmc", help="also stream VMC protocol to HOST[:PORT] (default port 39539)")
     l.add_argument("--seconds", type=float, default=0)
     l.set_defaults(fn=cmd_listen)
 
@@ -226,6 +327,45 @@ def main(argv=None):
     b.add_argument("--out", default="docs/img")
     b.add_argument("--duration", type=float, default=120.0)
     b.set_defaults(fn=cmd_bench)
+
+    def device_args(x):
+        x.add_argument("--device", help="suit IP (default: auto-detect from its data packets)")
+        x.add_argument("--port", type=int, default=5005)
+        x.add_argument("--cmd-port", type=int, default=5006)
+
+    c = sub.add_parser("calibrate", help="guided accelerometer or magnetometer calibration")
+    c.add_argument("what", choices=["accel", "mag"])
+    c.add_argument("--nodes", default="all", help="'all' or e.g. 0,3,4")
+    c.add_argument("--seconds", type=float, default=0)
+    device_args(c)
+    c.set_defaults(fn=cmd_calibrate)
+
+    k = sub.add_parser("cmd", help="send a text command to the suit (INFO, MODE RAW9, ...)")
+    k.add_argument("text", nargs="+")
+    device_args(k)
+    k.set_defaults(fn=cmd_cmd)
+
+    f = sub.add_parser("fakesuit", help="software suit: same packets and commands as the firmware")
+    f.add_argument("--host", default="127.0.0.1")
+    f.add_argument("--port", type=int, default=5005)
+    f.add_argument("--cmd-port", type=int, default=5006)
+    f.add_argument("--nodes", type=int, default=6)
+    f.add_argument("--motion", choices=["tumble", "face", "still"], default="tumble")
+    f.set_defaults(fn=cmd_fakesuit)
+
+    mk = sub.add_parser("marker", help="write a printable ArUco marker (DICT_4X4_50, id 0) for validation")
+    mk.add_argument("--out", default="kinesis_marker.png")
+    mk.set_defaults(fn=cmd_marker)
+
+    v = sub.add_parser("validate", help="compare a recorded IMU take against ArUco marker video")
+    v.add_argument("--video", required=True)
+    v.add_argument("--take", required=True, help="raw sensor take from `kinesis listen --record-sensors`")
+    v.add_argument("--node", default="0", help="node id or name in the take")
+    v.add_argument("--marker-size", type=float, default=0.05, help="printed marker side, metres")
+    v.add_argument("--fov", type=float, default=70.0, help="camera horizontal FOV, degrees (if no --calib)")
+    v.add_argument("--calib", help="camera intrinsics .npz (K, dist) from OpenCV calibration")
+    v.add_argument("--out", default="validation")
+    v.set_defaults(fn=cmd_validate)
 
     a = p.parse_args(argv)
     a.fn(a)

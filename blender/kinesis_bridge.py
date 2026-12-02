@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Kinesis Live Bridge",
     "author": "Aanuoluwapo Oniyide",
-    "version": (3, 0, 0),
+    "version": (3, 1, 0),
     "blender": (3, 6, 0),
     "location": "View3D > Sidebar (N) > Kinesis",
     "description": "Drive a Mixamo rig live from Kinesis IMU mocap over UDP; calibrate, record, import takes",
@@ -64,11 +64,12 @@ DISTRIBUTE = {
 }
 
 # --------------------------------------------------------------------------- protocol
-MAGIC, VERSION, T_QUAT, T_RAW = 0x4B4E, 1, 1, 2
+MAGIC, VERSION, T_QUAT, T_RAW, T_RAW9 = 0x4B4E, 1, 1, 2, 3
 F_CAL = 0x01
 HDR = struct.Struct("<HBBIIBBH")
 QREC = struct.Struct("<BBhhhh")
 RREC = struct.Struct("<BB6f")
+R9REC = struct.Struct("<BB9f")
 
 
 def decode(buf):
@@ -85,9 +86,13 @@ def decode(buf):
             nid, st, w, x, y, z = QREC.unpack_from(buf, off)
             off += QREC.size
             q = Quaternion((w, x, y, z))
-        else:
+        elif typ == T_RAW:
             nid, st, ax, ay, az, gx, gy, gz = RREC.unpack_from(buf, off)
             off += RREC.size
+            q = _madgwick(nid, (gx, gy, gz), (ax, ay, az))
+        else:  # RAW9: the bridge fuses 6-DoF only; use QUAT mode (VQF on the suit) for 9-DoF
+            nid, st, ax, ay, az, gx, gy, gz, _mx, _my, _mz = R9REC.unpack_from(buf, off)
+            off += R9REC.size
             q = _madgwick(nid, (gx, gy, gz), (ax, ay, az))
         if nid in BY_ID and st == 0:
             q.normalize()

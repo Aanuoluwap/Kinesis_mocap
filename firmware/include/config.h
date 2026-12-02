@@ -28,13 +28,22 @@ constexpr uint32_t kI2cHz = 400000;
 // --- timing --------------------------------------------------------------------
 constexpr uint32_t kSampleHz = 200;   // IMU read + fusion
 constexpr uint32_t kSendHz = 100;     // UDP packets
-constexpr float kBeta = 0.05f;        // Madgwick gain (same as host benchmark)
+constexpr float kBeta = 0.05f;        // Madgwick gain (only when kFilter == Filter::Madgwick)
+
+// --- fusion --------------------------------------------------------------------
+// VQF (Laidig & Seel 2023): online gyro-bias estimation, magnetic disturbance
+// rejection, 6-D and 9-D output. Madgwick is kept for comparison videos.
+enum class Filter : uint8_t { Vqf, Madgwick };
+constexpr Filter kFilter = Filter::Vqf;
+// Use the magnetometer for heading when a node has one AND it is calibrated.
+constexpr bool kUseMag = true;
 
 // --- output --------------------------------------------------------------------
+// Default output mode (changeable at runtime: `MODE QUAT|RAW|RAW9`, saved with SAVE).
 // QUAT: fusion on the ESP32, 76-byte packets.  RAW: fusion on the PC, 172 bytes.
-enum class Mode : uint8_t { Quat, Raw };
-constexpr Mode kMode = Mode::Quat;
-constexpr uint16_t kUdpPort = 5005;
+// RAW9: RAW + magnetometer, used by `kinesis calibrate mag`.
+constexpr uint16_t kUdpPort = 5005;   // data, suit -> PC
+constexpr uint16_t kCmdPort = 5006;   // commands, PC -> suit (replies go back to the sender)
 
 // --- boot gyro calibration -----------------------------------------------------
 constexpr uint16_t kBiasSamples = 400;     // 2 s at 200 Hz

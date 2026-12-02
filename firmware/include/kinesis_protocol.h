@@ -13,12 +13,13 @@ constexpr uint16_t kMagic = 0x4B4E;  // 'KN'
 constexpr uint8_t kVersion = 1;
 constexpr uint8_t kTypeQuat = 1;
 constexpr uint8_t kTypeRaw = 2;
+constexpr uint8_t kTypeRaw9 = 3;   // RAW + magnetometer
 constexpr uint8_t kFlagCalibrate = 0x01;
 constexpr uint8_t kFlagMag = 0x02;
 constexpr uint8_t kStatusOk = 0, kStatusMissing = 1, kStatusSaturated = 2;
-constexpr size_t kHeaderSize = 16, kQuatRecSize = 10, kRawRecSize = 26;
+constexpr size_t kHeaderSize = 16, kQuatRecSize = 10, kRawRecSize = 26, kRaw9RecSize = 38;
 constexpr size_t kMaxNodes = 8;
-constexpr size_t kMaxPacket = kHeaderSize + kMaxNodes * kRawRecSize;
+constexpr size_t kMaxPacket = kHeaderSize + kMaxNodes * kRaw9RecSize;
 
 class PacketWriter {
 public:
@@ -42,6 +43,14 @@ public:
         u8(id); u8(status);
         for (int i = 0; i < 3; ++i) f32(acc[i]);
         for (int i = 0; i < 3; ++i) f32(gyr[i]);
+        ++count_;
+    }
+
+    void addRaw9(uint8_t id, uint8_t status, const float acc[3], const float gyr[3], const float mag[3]) {
+        u8(id); u8(status);
+        for (int i = 0; i < 3; ++i) f32(acc[i]);
+        for (int i = 0; i < 3; ++i) f32(gyr[i]);
+        for (int i = 0; i < 3; ++i) f32(mag[i]);
         ++count_;
     }
 

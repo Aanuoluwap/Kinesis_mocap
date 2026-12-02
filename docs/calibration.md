@@ -59,3 +59,34 @@ more natural than one stiff joint.
 * Stand still during boot (gyro bias), then T-pose, then press calibrate. Order matters.
 * 6-DoF heading drifts at roughly the residual gyro bias (a few °/min on MPU6050). Re-calibrate between takes.
 * Metal desks and laptop chargers distort magnetometers; for the 9-DoF build, calibrate away from them.
+
+## Sensor calibration (v0.4)
+
+Three corrections are applied on the suit before fusion, all stored in flash:
+
+| What | Model | Tool | Why it matters |
+|---|---|---|---|
+| Gyro bias | `w − b_g` | automatic: 2 s at boot, then VQF tracks it online (rest + motion) | bias is the main source of heading drift |
+| Accelerometer | `a = s ∘ (a_raw − b_a)` | `kinesis calibrate accel` | a tilted "down" corrupts roll/pitch of every segment |
+| Magnetometer | `m = A (m_raw − b_m)` | `kinesis calibrate mag` | hard/soft iron and board misalignment bend the heading reference |
+
+**Accelerometer.** Six still poses (each face up). Gauss–Newton fits per-axis bias and scale so
+that `|s ∘ (a_i − b)| = g` for every pose, starting from the min/max of each axis. The faces do not
+need to be exact; the residual (printed) should be under ~0.05 m/s².
+
+**Magnetometer, gyro-aided.** In the sensor frame the Earth field obeys `ṁ = −ω × m`. Substituting
+the calibrated field gives an equation that is linear in the unknowns:
+
+```latex
+A\,\dot m_{raw} + \omega \times (A\,m_{raw} - c) = 0, \qquad c = A\,b
+```
+
+Stacking three rows per sample and taking the smallest singular vector of the 12-column system gives
+`A` and `c` up to scale; `b = A⁻¹c`, and the scale is set so `|m| = 1` on average. Unlike the classic
+ellipsoid fit (which can only produce a symmetric `A`), this recovers the **rotation between the
+magnetometer and the gyro axes**, so a separate magnetometer board can be glued on any way round.
+With little rotation in the recording the tool falls back to the ellipsoid fit. The printed "field
+spread" (std of `|m|` after calibration) should be under 3%; more means metal nearby.
+
+Tested in `host/tests/test_calib.py` (12° misalignment recovered to under 1° median) and end to
+end over UDP against FakeSuit in `host/tests/test_device.py`.

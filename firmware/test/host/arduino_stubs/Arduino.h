@@ -25,6 +25,8 @@ struct HardwareSerial {
     void begin(unsigned long) {}
     void println(const char* s = "") { std::puts(s); }
     void print(char) {}
+    int available() { return 0; }
+    int read() { return -1; }
     int printf(const char* f, ...) { va_list a; va_start(a, f); int n = std::vprintf(f, a); va_end(a); return n; }
 };
 inline HardwareSerial Serial;

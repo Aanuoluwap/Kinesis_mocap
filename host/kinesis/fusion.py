@@ -151,12 +151,54 @@ class Mahony:
         return self.q
 
 
-FILTERS = {"gyro": GyroIntegrator, "madgwick": Madgwick, "mahony": Mahony}
+class VQF:
+    """Laidig & Seel's VQF (Information Fusion 2023) via the `vqf` package (MIT).
+
+    Same convention as the other filters: returns q_ws, world Z up.
+    Online gyro-bias estimation (rest + motion) and magnetic disturbance
+    rejection are on by default. ``use_mag`` picks the 9-D output.
+    The firmware runs the same C++ code (firmware/lib/vqf).
+    """
+
+    def __init__(self, dt: float = 0.01, use_mag: bool = False, **params):
+        try:
+            import vqf as _vqf
+        except ImportError as e:  # pragma: no cover
+            raise ImportError("VQF needs the 'vqf' package: pip install vqf") from e
+        self._f = _vqf.VQF(dt, **params)
+        self.use_mag = use_mag
+        self.q = Q.IDENTITY.copy()
+
+    def update(self, gyr, acc, mag=None, dt=None) -> np.ndarray:
+        g = np.ascontiguousarray(gyr, dtype=float)
+        a = np.ascontiguousarray(acc, dtype=float)
+        if mag is not None and self.use_mag:
+            self._f.update(g, a, np.ascontiguousarray(mag, dtype=float))
+            self.q = np.asarray(self._f.getQuat9D(), float)
+        else:
+            self._f.update(g, a)
+            self.q = np.asarray(self._f.getQuat6D(), float)
+        return self.q
+
+    @property
+    def bias(self) -> np.ndarray:
+        return np.asarray(self._f.getBiasEstimate()[0], float)
+
+
+FILTERS = {"gyro": GyroIntegrator, "madgwick": Madgwick, "mahony": Mahony, "vqf": VQF}
 
 
 def run_filter(name: str, gyr: np.ndarray, acc: np.ndarray, dt: float,
                mag: np.ndarray | None = None, init: str = "accel", **kw) -> np.ndarray:
     """Run a filter over a whole (N,3) recording, returns (N,4) q_ws."""
+    if name == "vqf":
+        import vqf as _vqf
+        f = _vqf.VQF(dt, **{k: v for k, v in kw.items() if k != "use_mag"})
+        g = np.ascontiguousarray(gyr, dtype=float)
+        a = np.ascontiguousarray(acc, dtype=float)
+        if mag is not None:
+            return np.asarray(f.updateBatch(g, a, np.ascontiguousarray(mag, dtype=float))["quat9D"])
+        return np.asarray(f.updateBatch(g, a)["quat6D"])
     f = FILTERS[name](**kw)
     if init == "accel":
         f.q = initial_from_accel(acc[0], None if mag is None else mag[0])

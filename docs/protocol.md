@@ -11,11 +11,11 @@ Reference implementations: `firmware/include/kinesis_protocol.h` (C++ writer),
 |---:|---|---|---|
 | 0 | u16 | magic | `0x4B4E` ("KN") |
 | 2 | u8 | version | `1` |
-| 3 | u8 | type | `1` QUAT, `2` RAW |
+| 3 | u8 | type | `1` QUAT, `2` RAW, `3` RAW9 |
 | 4 | u32 | seq | increments per packet, used for loss counting |
 | 8 | u32 | t_us | device `micros()`, wraps every ~71 min |
 | 12 | u8 | node_count | records that follow |
-| 13 | u8 | flags | bit0 `CALIBRATE` (T-pose now), bit1 `MAG` (9-DoF reference) |
+| 13 | u8 | flags | bit0 `CALIBRATE` (T-pose now), bit1 `MAG` (at least one quaternion is magnetically referenced) |
 | 14 | u16 | reserved | 0 |
 
 ## QUAT record (10 bytes), fusion done on the suit
@@ -39,12 +39,35 @@ Q14 resolution is about 0.007°.
 | 2 | f32 ×3 | accelerometer, m/s² (specific force: +g up at rest) |
 | 14 | f32 ×3 | gyroscope, rad/s, boot bias already removed |
 
+## RAW9 record (38 bytes), for magnetometer calibration
+
+RAW plus `f32 ×3` magnetometer (device-calibrated when a CALMAG is stored; `kinesis calibrate mag`
+clears it first so it receives raw counts).
+
+## Command channel (UDP 5006, also Serial at 115200)
+
+Text lines, replies go back to the sender. Implemented in `firmware/include/commands.h`
+and mirrored by `kinesis.device.FakeSuit`.
+
+| Command | Effect |
+|---|---|
+| `INFO` | one `NODE i imu=… mag=… acccal=0/1 magcal=0/1` line per node, then `MODE m FILTER f`, then `OK INFO` |
+| `MODE QUAT\|RAW\|RAW9` | output packet type |
+| `CALIBRATE` | set the CALIBRATE flag (as the BOOT button does) |
+| `CALACC i bx by bz sx sy sz` | accelerometer `a = s·(raw − b)` per axis |
+| `CALMAG i bx by bz a00 … a22` | magnetometer `m = A·(raw − b)` |
+| `CLEARACC i`, `CLEARMAG i`, `RESETCAL i` | remove calibrations |
+| `SAVE` | write calibration and mode to flash (NVS) |
+
+Every reply starts with `OK` or `ERR`. `kinesis cmd <text>` sends one by hand.
+
 ## Sizes at 6 nodes
 
 | Mode | Bytes/packet | Payload rate @ 100 Hz |
 |---|---:|---:|
 | QUAT | 76 | 7.6 kB/s |
 | RAW | 172 | 17.2 kB/s |
+| RAW9 | 244 | 24.4 kB/s |
 
 ## Legacy
 

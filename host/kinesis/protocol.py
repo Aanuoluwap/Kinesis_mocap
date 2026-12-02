@@ -3,7 +3,7 @@
 Header (16 bytes)
     uint16 magic      0x4B4E ('KN')
     uint8  version    1
-    uint8  type       1 = QUAT, 2 = RAW
+    uint8  type       1 = QUAT, 2 = RAW, 3 = RAW9
     uint32 seq        packet counter
     uint32 t_us       device timestamp, microseconds (wraps)
     uint8  node_count
@@ -13,6 +13,7 @@ Header (16 bytes)
 
 QUAT record (10 bytes):  uint8 id, uint8 status, int16 w, x, y, z   (Q14: 1.0 == 16384)
 RAW  record (26 bytes):  uint8 id, uint8 status, float32 ax, ay, az (m/s^2), gx, gy, gz (rad/s)
+RAW9 record (38 bytes):  RAW + float32 mx, my, mz (magnetometer, device-calibrated if CALMAG set)
 
 The C++ side lives in firmware/include/kinesis_protocol.h and must stay in sync.
 The first prototype's JSON packets ({"Spine": [w,x,y,z], ...}) are still decoded.
@@ -29,6 +30,7 @@ MAGIC = 0x4B4E
 VERSION = 1
 TYPE_QUAT = 1
 TYPE_RAW = 2
+TYPE_RAW9 = 3
 FLAG_CALIBRATE = 0x01
 FLAG_MAG = 0x02
 Q14 = 16384.0
@@ -40,6 +42,7 @@ STATUS_SATURATED = 2   # accel/gyro clipped this sample
 _HDR = struct.Struct("<HBBIIBBH")
 _QREC = struct.Struct("<BBhhhh")
 _RREC = struct.Struct("<BB6f")
+_R9REC = struct.Struct("<BB9f")
 
 
 @dataclass
@@ -50,6 +53,7 @@ class Frame:
     flags: int = 0
     quats: dict = field(default_factory=dict)    # id -> np.array(4)
     raw: dict = field(default_factory=dict)      # id -> (acc(3), gyr(3))
+    mag: dict = field(default_factory=dict)      # id -> mag(3), RAW9 only
     status: dict = field(default_factory=dict)   # id -> status
     legacy_keys: dict | None = None              # key -> quat (JSON packets)
 
@@ -81,6 +85,16 @@ def encode_raw(seq: int, t_us: int, raw: dict, flags: int = 0, status: dict | No
     return bytes(out)
 
 
+def encode_raw9(seq: int, t_us: int, raw: dict, flags: int = 0, status: dict | None = None) -> bytes:
+    """raw: id -> (acc, gyr, mag)."""
+    status = status or {}
+    out = bytearray(_HDR.pack(MAGIC, VERSION, TYPE_RAW9, seq & 0xFFFFFFFF, t_us & 0xFFFFFFFF,
+                              len(raw), flags, 0))
+    for nid, (a, g, m) in raw.items():
+        out += _R9REC.pack(nid, status.get(nid, STATUS_OK), *map(float, a), *map(float, g), *map(float, m))
+    return bytes(out)
+
+
 def decode(buf: bytes) -> Frame:
     if buf[:1] == b"{":
         data = json.loads(buf.decode("utf-8"))
@@ -92,7 +106,7 @@ def decode(buf: bytes) -> Frame:
         raise ValueError(f"bad magic/version {magic:#x}/{ver}")
     f = Frame(type=typ, seq=seq, t_us=t_us, flags=flags)
     off = _HDR.size
-    rec = _QREC if typ == TYPE_QUAT else _RREC if typ == TYPE_RAW else None
+    rec = {TYPE_QUAT: _QREC, TYPE_RAW: _RREC, TYPE_RAW9: _R9REC}.get(typ)
     if rec is None:
         raise ValueError(f"unknown packet type {typ}")
     if len(buf) < off + count * rec.size:
@@ -107,4 +121,6 @@ def decode(buf: bytes) -> Frame:
             f.quats[nid] = q / np.linalg.norm(q)
         else:
             f.raw[nid] = (np.array(vals[2:5]), np.array(vals[5:8]))
+            if typ == TYPE_RAW9:
+                f.mag[nid] = np.array(vals[8:11])
     return f

@@ -13,7 +13,7 @@ from . import sim as S
 from .pipeline import errors_deg, fuse_all, rmse, segments_from_sensors
 
 # Categorical palette (fixed order) - see docs/benchmark.md
-C = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
+C = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
 
 METHODS = [
@@ -22,6 +22,8 @@ METHODS = [
     ("Mahony 6-DoF", dict(method="mahony", still_bias=True, kp=1.0, ki=0.05)),
     ("Madgwick 6-DoF", dict(method="madgwick", still_bias=True, beta=0.05)),
     ("Madgwick 9-DoF", dict(method="madgwick", still_bias=True, use_mag=True, beta=0.05)),
+    ("VQF 6-DoF", dict(method="vqf", still_bias=True)),
+    ("VQF 9-DoF", dict(method="vqf", still_bias=True, use_mag=True)),
 ]
 
 
@@ -69,8 +71,8 @@ def run(out: str = "docs/img", duration: float = 120.0) -> str:
         ax.plot(t, mean, color=C[i], linewidth=1.6, label=label)
         ends.append([np.log10(max(np.mean(mean[-50:]), 0.11)), label])
     ends.sort()
-    for j in range(1, len(ends)):  # keep end labels >= 0.07 decades apart
-        ends[j][0] = max(ends[j][0], ends[j - 1][0] + 0.07)
+    for j in range(1, len(ends)):  # keep end labels >= 0.09 decades apart
+        ends[j][0] = max(ends[j][0], ends[j - 1][0] + 0.09)
     for y, label in ends:
         if y < 2:
             ax.annotate(label, (t[-1], 10 ** y), xytext=(6, 0), textcoords="offset points",
@@ -87,15 +89,15 @@ def run(out: str = "docs/img", duration: float = 120.0) -> str:
 
     # 2) RMSE per node, grouped bars
     fig, ax = plt.subplots(figsize=(10, 4.4), dpi=150)
-    w = 0.16
+    w = 0.12
     x = np.arange(len(keys))
     for i, (label, (_, err)) in enumerate(res.items()):
         vals = [rmse(err[k]) for k in keys]
-        ax.bar(x + (i - 2) * w, vals, width=w - 0.02, color=C[i], label=label)
+        ax.bar(x + (i - 3) * w, vals, width=w - 0.02, color=C[i], label=label)
     ax.set_xticks(x, keys, fontsize=9)
     ax.set_yscale("log")
     _style(ax, "RMS orientation error per body node", "", "RMSE (deg, log scale)")
-    ax.legend(frameon=False, fontsize=8, ncol=5, loc="upper center", bbox_to_anchor=(0.5, -0.1), labelcolor=INK2)
+    ax.legend(frameon=False, fontsize=8, ncol=4, loc="upper center", bbox_to_anchor=(0.5, -0.1), labelcolor=INK2)
     fig.tight_layout()
     fig.savefig(os.path.join(out, "fusion_rmse_by_node.png"))
     plt.close(fig)

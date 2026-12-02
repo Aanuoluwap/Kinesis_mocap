@@ -18,6 +18,8 @@ angle between estimated and true segment orientation.
 | Mahony 6-DoF | 6.67 | 2.26 | 8.40 | 2.26 | 7.53 | 7.65 | 5.80 | 9.65 |
 | Madgwick 6-DoF | 6.65 | 2.19 | 10.02 | 2.47 | 14.85 | 3.91 | 6.68 | 11.65 |
 | Madgwick 9-DoF | 0.33 | 0.38 | 0.46 | 1.51 | 1.58 | 3.47 | 1.29 | 1.80 |
+| VQF 6-DoF | 0.81 | 0.88 | 1.75 | 1.95 | 8.21 | 5.63 | 3.20 | 4.76 |
+| VQF 9-DoF | 0.58 | 0.57 | 0.60 | 1.01 | 1.54 | 2.92 | 1.20 | 1.62 |
 
 ![RMSE by node](img/fusion_rmse_by_node.png)
 
@@ -30,8 +32,13 @@ angle between estimated and true segment orientation.
 * **A magnetometer closes the loop.** 9-DoF Madgwick stays under 2° for the whole session. Its
   error is periodic, not growing: the peaks are fast arm motions, where linear acceleration is
   mistaken for gravity.
+* **VQF halves 6-DoF error** (3.2° vs 6.7° mean, 4.8° vs 11.7° after 2 minutes), mainly through its
+  online gyro-bias estimation. The choreography returns to a still T-pose every 14 s, which VQF's
+  rest detection uses; non-stop takes will drift faster. VQF is the suit's default from v0.4.
+* With a magnetometer, VQF 9-DoF is the most accurate overall (1.2° mean), slightly ahead of
+  Madgwick 9-DoF and with smaller error swings during fast arm moves.
 * Mahony's integral term soaks up some residual bias, so it is slightly better than Madgwick at
-  this gain. Madgwick is kept on the suit because one parameter (β) is easier to tune.
+  this gain.
 
 ## The problem, visualised
 
